@@ -50,6 +50,17 @@ SHORT_QUALITY = {
 for code, short in SHORT_QUALITY.items():
     WEB_MESSAGES[code].update(zip(('quality_short_auto', 'quality_short_pcm', 'quality_short_opus'), short))
 
+GAIN_KEYS = ('gain',)
+GAIN_ROWS = {
+ 'zh-CN': ['音量增益'], 'zh-TW': ['音量增益'], 'en': ['Volume boost'], 'fr': ['Gain de volume'],
+ 'de': ['Lautstärkeverstärkung'], 'es': ['Refuerzo de volumen'], 'ja': ['音量ブースト'],
+ 'ko': ['볼륨 증폭'], 'ru': ['Усиление громкости'],
+}
+for code, row in GAIN_ROWS.items():
+    if len(row) != len(GAIN_KEYS):
+        raise ValueError(f'Gain translation mismatch: {code}')
+    WEB_MESSAGES[code].update(zip(GAIN_KEYS, row))
+
 
 def ui_payload(path=None):
     from ui_preferences import read_language
