@@ -4,7 +4,7 @@ const player = $('player'), startBtn = $('start');
 const fallback = {hero:'Sound, a little closer.',intro:'Bring your computer’s sound to the device beside you.',listen:'Listen',mic:'Microphone',listen_hint:'Play your computer’s audio on this device.',mic_hint:'Send this device’s microphone to your computer.',secure_hint:'Microphone access requires HTTPS and your permission.',ready:'Ready to connect',connecting:'Connecting…',live_listen:'Receiving computer audio',live_mic:'Microphone is live',disconnected:'Disconnected. You can reconnect.',blocked:'Tap the button to allow audio playback',error:'Connection failed: {error}',sync:'Follows desktop',local:'Local network only',buffer:'Playback buffer',loss:'Packets lost / sec',note:'Buffer is browser-side only, not total latency. Keep this page in front; locking the screen may interrupt audio.',device:'This device',private:'Your sound stays on your local network.',play:'Start listening',enable_mic:'Enable microphone',stop:'Disconnect',sending:'Packets sent / sec',offline:'Desktop settings are temporarily unavailable',unsupported:'WebRTC is unavailable. Use a current Safari, Chrome, Edge or Firefox.',details:'Connection details'};
 let messages=fallback, language='en', languageLabel='English', syncOK=true;
 Object.assign(fallback,{quality:'Audio transport',quality_auto:'Auto (lossless first)',quality_pcm:'Lossless PCM',quality_opus:'Compatible Opus',underruns:'Playback underruns',fallback_notice:'Fell back to lossy Opus',pcm_requires:'Lossless requires HTTPS and an AudioWorklet-capable browser',resampled:'Playback resampled to'});
-Object.assign(fallback,{quality_short_auto:'Auto',quality_short_pcm:'PCM',quality_short_opus:'Opus'});
+Object.assign(fallback,{quality_short_auto:'Auto',quality_short_pcm:'PCM',quality_short_opus:'Opus',gain:'Volume boost'});
 let pc=null, micStream=null, statsTimer=null, previous=null, wakeLock=null;
 let pcmSession=null, transportInfo='', fallbackReason='';
 let actualTransport='';
@@ -12,6 +12,38 @@ let selectedQuality='auto',settingsRevision=-1,qualitySaving=false,qualityError=
 Object.assign(fallback,{audio_current:'Current mode',audio_pcm:'Lossless PCM',audio_opus:'Lossy Opus',audio_idle:'Not connected',audio_pending:'Negotiating',audio_unknown:'Unknown mode',audio_mixed:'Mixed modes'});
 function pcmSupported(){return window.isSecureContext&&!!window.AudioContext&&!!window.AudioWorkletNode&&!!window.WebSocket;}
 function audioFormat(format){return `${format.bits}-bit / ${format.sampleRate/1000} kHz / ${format.channels} ch`;}
+// Receiver-side gain (100%–400%): PCM inserts a GainNode after the worklet; Opus switches to a WebAudio route only while boosted.
+let gain=1, opusCtx=null, opusGain=null, opusSource=null, opusStream=null;
+const GAIN_KEY='audio-link-gain';
+try{const saved=parseFloat(localStorage.getItem(GAIN_KEY));if(Number.isFinite(saved))gain=Math.min(4,Math.max(1,Math.round(saved*100)/100));}catch(_){}
+function gainPercent(){return Math.round(gain*100);}
+function ensureOpusAudio(){
+ if(opusCtx)return;
+ try{
+  const Ctx=window.AudioContext||window.webkitAudioContext;
+  if(!Ctx)return;
+  opusCtx=new Ctx({latencyHint:'interactive'});
+  if(typeof opusCtx.createGain==='function'){opusGain=opusCtx.createGain();opusGain.gain.value=gain;opusGain.connect(opusCtx.destination);}
+  const resumed=opusCtx.resume&&opusCtx.resume();if(resumed&&resumed.catch)resumed.catch(()=>{});
+ }catch(_){opusCtx=null;opusGain=null;}
+}
+function routeOpus(){
+ if(!opusStream||!opusCtx||!opusGain)return;
+ if(gain>1.0001){
+  if(!opusSource){try{opusSource=opusCtx.createMediaStreamSource(opusStream);opusSource.connect(opusGain);}catch(_){opusSource=null;}}
+  if(opusSource){player.muted=true;const resumed=opusCtx.resume&&opusCtx.resume();if(resumed&&resumed.catch)resumed.catch(()=>{});}
+ }else{
+  if(opusSource){try{opusSource.disconnect();}catch(_){}opusSource=null;}
+  player.muted=false;
+ }
+}
+function applyGain(){
+ if(pcmSession?.gain)try{pcmSession.gain.gain.value=gain;}catch(_){}
+ if(opusGain)try{opusGain.gain.value=gain;}catch(_){}
+ const slider=$('gain');if(slider&&document.activeElement!==slider)slider.value=String(gainPercent());
+ $('gain-value').textContent=gainPercent()+'%';
+ routeOpus();
+}
 $('quality').value='auto';
 function applyQuality(data){
  if(qualitySaving||!['auto','pcm','opus'].includes(data.quality)||!Number.isSafeInteger(data.revision)||data.revision<settingsRevision)return;
@@ -60,6 +92,7 @@ function render(){
  $('button-icon').innerHTML=active()&&phase!=='blocked'?'<path d="M7 7h10v10H7z"/>':'<path d="m9 5 10 7-10 7Z"/>';
  $('packet-label').textContent=t(pcmSession?'underruns':mode==='listen'?'loss':'sending');
  $('quality-control').hidden=mode!=='listen';$('quality').disabled=qualitySaving;
+ $('gain-control').hidden=mode!=='listen';applyGain();
  const qualityOptions=['auto','pcm','opus'];
  $('quality-segments').style.setProperty('--quality-index',Math.max(0,qualityOptions.indexOf($('quality').value)));
  $('quality-segments').setAttribute('aria-busy',String(qualitySaving));
@@ -89,11 +122,11 @@ function startStats(connection){
 }
 function cleanup(){
  const oldPcm=pcmSession;pcmSession=null;
- if(oldPcm){clearTimeout(oldPcm.timer);oldPcm.ws?.close();oldPcm.node?.disconnect();oldPcm.context.close().catch(()=>{});}
+ if(oldPcm){clearTimeout(oldPcm.timer);oldPcm.ws?.close();oldPcm.node?.disconnect();oldPcm.gain?.disconnect();oldPcm.context.close().catch(()=>{});}
  transportInfo='';actualTransport='';rtcSessionId='';
  generation++;offerAbort?.abort();offerAbort=null;const connection=pc;pc=null;connection?.close();
  if(micStream){micStream.getTracks().forEach(track=>track.stop());micStream=null;}
- player.pause();player.srcObject=null;if(wakeLock){wakeLock.release().catch(()=>{});wakeLock=null;}playbackBlocked=false;stopStats();
+ player.pause();player.srcObject=null;player.muted=false;if(opusSource){try{opusSource.disconnect();}catch(_){}opusSource=null;}opusStream=null;if(opusCtx){try{const closing=opusCtx.close();if(closing&&closing.catch)closing.catch(()=>{});}catch(_){}opusCtx=null;opusGain=null;}if(wakeLock){wakeLock.release().catch(()=>{});wakeLock=null;}playbackBlocked=false;stopStats();
 }
 async function keepAwake(){try{const connection=pc||pcmSession;if(connection&&(phase==='live_listen'||phase==='live_mic')&&!wakeLock){const lock=await navigator.wakeLock.request('screen');if((pc||pcmSession)!==connection){await lock.release();return;}wakeLock=lock;lock.addEventListener('release',()=>{if(wakeLock===lock)wakeLock=null;});}}catch(_){}}
 function waitForIce(connection){
@@ -111,9 +144,9 @@ async function startRtc(){
  try{
   if(mode==='listen'){
    // Keep this call inside the tap gesture to unlock audio on Safari.
-   player.play().catch(()=>{});const receiver=connection.addTransceiver('audio',{direction:'recvonly'}).receiver;
+   player.play().catch(()=>{});ensureOpusAudio();const receiver=connection.addTransceiver('audio',{direction:'recvonly'}).receiver;
    try{if('playoutDelayHint'in receiver)receiver.playoutDelayHint=0;if('jitterBufferTarget'in receiver)receiver.jitterBufferTarget=0;}catch(_){}
-   connection.addEventListener('track',event=>{if(!stillCurrent())return;player.srcObject=event.streams[0]||new MediaStream([event.track]);player.play().catch(()=>{if(stillCurrent()){playbackBlocked=true;setPhase('blocked');}});});
+   connection.addEventListener('track',event=>{if(!stillCurrent())return;opusStream=event.streams[0]||new MediaStream([event.track]);player.srcObject=opusStream;player.play().catch(()=>{if(stillCurrent()){playbackBlocked=true;setPhase('blocked');}});routeOpus();});
   }else{
    if(!micSupported)throw Error(t('secure_hint'));
    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:true,autoGainControl:true}});
@@ -165,7 +198,7 @@ async function start(){
      format.bits=16;session.format=format;
      const node=session.node=new AudioWorkletNode(context,'pcm-receiver',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[format.channels],processorOptions:{channels:format.channels,sourceRate:format.sampleRate}});
      node.port.onmessage=message=>{if(!valid())return;const data=message.data;if(data.error){fail(Error(data.error));return;}$('buffer').textContent=Math.round(data.bufferMs)+' ms';$('packets').textContent=String(data.underruns);reportStats({bufferMs:data.bufferMs,underruns:data.underruns});};
-     node.onprocessorerror=()=>fail(Error('PCM audio processor failed'));node.connect(context.destination);
+     node.onprocessorerror=()=>fail(Error('PCM audio processor failed'));const gainNode=typeof context.createGain==='function'?context.createGain():null;if(gainNode){gainNode.gain.value=gain;session.gain=gainNode;node.connect(gainNode);gainNode.connect(context.destination);}else node.connect(context.destination);
      actualTransport='pcm';
      ws.send(JSON.stringify({type:'ready',outputSampleRate:context.sampleRate}));
      clearTimeout(session.timer);setPhase(context.state==='running'?'live_listen':'blocked');keepAwake();
@@ -181,6 +214,7 @@ async function start(){
 }
 for(const next of ['listen','mic'])$('mode-'+next).addEventListener('click',()=>{if(!active()){mode=next;transportInfo='';fallbackReason='';render();}});
 $('quality').addEventListener('change',changeQuality);
+$('gain').addEventListener('input',()=>{const value=Number($('gain').value);if(!Number.isFinite(value))return;gain=Math.min(4,Math.max(1,Math.round(value)/100));try{localStorage.setItem(GAIN_KEY,String(gain));}catch(_){}applyGain();});
 for(const [index,quality] of ['auto','pcm','opus'].entries()){
  const option=$('quality-'+quality);
  option.addEventListener('click',()=>chooseQuality(quality));

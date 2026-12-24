@@ -9,6 +9,8 @@ function setup(){
  const get=id=>{if(!nodes.has(id))nodes.set(id,{value:'auto',textContent:'',dataset:{},parentElement:{},attributes:{},handlers:{},style:{setProperty(){}},setAttribute(key,value){this.attributes[key]=value;},addEventListener(name,callback){this.handlers[name]=callback;},focus(){this.focused=true;},pause(){},play:()=>Promise.resolve()});return nodes.get(id);};
  class Context{
   constructor(){this.state='running';this.sampleRate=48000;this.destination={};this.audioWorklet={addModule:()=>Promise.resolve()};}
+  createGain(){return {gain:{value:1},connect(){},disconnect(){}};}
+  createMediaStreamSource(stream){return {stream,connect(){},disconnect(){}};}
   resume(){return Promise.resolve();}
   close(){this.closed=true;return Promise.resolve();}
  }
@@ -26,12 +28,13 @@ function setup(){
   setLocalDescription(value){this.localDescription=value;return Promise.resolve();}
   setRemoteDescription(){return Promise.resolve();}
  }
+ class MediaStream{constructor(tracks=[]){this.tracks=tracks;}}
  class Node{
   constructor(){this.port={postMessage(){}};}
   connect(){}
   disconnect(){}
  }
- const scope={console,AudioContext:Context,AudioWorkletNode:Node,WebSocket:Socket,RTCPeerConnection:Peer,
+ const scope={console,MediaStream,AudioContext:Context,AudioWorkletNode:Node,WebSocket:Socket,RTCPeerConnection:Peer,
   navigator:{userAgent:'Windows',maxTouchPoints:0},
   document:{getElementById:get,querySelectorAll:()=>[],documentElement:{},body:{dataset:{}},addEventListener(){}},
   location:{href:'https://localhost/',protocol:'https:'},
@@ -90,5 +93,24 @@ const tick=()=>new Promise(resolve=>setImmediate(resolve));
  assert.equal(cancelled.Socket.last,undefined);
  const insecure=setup();insecure.scope.window.isSecureContext=false;await insecure.read('start()');await tick();
  assert.ok(insecure.Peer.last);assert.match(insecure.read('fallbackReason'),/HTTPS/);insecure.read('cleanup()');
- console.log('PASS: PCM negotiation, stop, forced-mode errors, visible Opus fallback, cancellation, insecure-context fallback');
+ const boosted=setup();await boosted.read('start()');
+ boosted.Socket.last.onmessage({data:JSON.stringify({type:'format',version:1,codec:'pcm_s16le',channels:2,sampleRate:48000})});
+ assert.equal(boosted.read('gain'),1);assert.equal(boosted.read('pcmSession.gain.gain.value'),1);
+ boosted.get('gain').value='250';boosted.get('gain').handlers.input();
+ assert.equal(boosted.read('gain'),2.5);assert.equal(boosted.read('pcmSession.gain.gain.value'),2.5);
+ assert.equal(boosted.get('gain-value').textContent,'250%');
+ boosted.read('cleanup()');
+ const boostedOpus=setup();await boostedOpus.read('start()');boostedOpus.Socket.last.onerror();await tick();
+ assert.ok(boostedOpus.Peer.last);const peer=boostedOpus.Peer.last;
+ peer.connectionState='connected';peer.connectionstatechange();
+ peer.track({streams:[new boostedOpus.scope.MediaStream([])]});
+ assert.equal(boostedOpus.read('opusSource'),null,'100% keeps the plain audio element route');
+ assert.ok(!boostedOpus.get('player').muted);
+ boostedOpus.get('gain').value='200';boostedOpus.get('gain').handlers.input();
+ assert.equal(boostedOpus.read('gain'),2);assert.equal(boostedOpus.read('opusGain.gain.value'),2);
+ assert.ok(boostedOpus.read('opusSource'));assert.equal(boostedOpus.get('player').muted,true);
+ boostedOpus.get('gain').value='100';boostedOpus.get('gain').handlers.input();
+ assert.equal(boostedOpus.read('opusSource'),null);assert.equal(boostedOpus.get('player').muted,false);
+ boostedOpus.read('cleanup()');assert.equal(boostedOpus.read('opusCtx'),null);
+ console.log('PASS: PCM negotiation, stop, forced-mode errors, visible Opus fallback, cancellation, insecure-context fallback, receiver gain');
 })().catch(error=>{console.error(error);process.exitCode=1;});

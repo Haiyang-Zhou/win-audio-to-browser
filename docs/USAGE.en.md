@@ -118,3 +118,15 @@ resampling are shown. Underruns count cumulative playback-buffer starvation even
 not lost network packets. Keep the page foreground; lossless transport does not
 guarantee uninterrupted playback or zero latency. Reverse microphone remains Opus.
 
+## Volume boost (receiver-side)
+
+The Volume boost slider on the control card (100%–400%, i.e. 0 to +12 dB) amplifies
+playback on the receiving device without touching the sender. Amplification happens
+in the browser's float domain; content above full scale is still clipped by the output
+device, and background noise is raised too. The setting is stored in this browser's
+localStorage and affects only that receiver. PCM inserts a GainNode after the
+AudioWorklet; Opus switches to a WebAudio route (`createMediaStreamSource → GainNode
+→ destination`) and mutes the `<audio>` element only while boosted, restoring the
+original path at 100%. If it still sounds quiet, check the Windows volume mixer and
+per-player session volume first.
+

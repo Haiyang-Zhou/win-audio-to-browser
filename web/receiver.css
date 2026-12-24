@@ -31,3 +31,11 @@ footer{display:flex;align-items:center;justify-content:center;gap:7px;font-size:
 #mode-badge{display:inline-flex;padding:7px 11px;border-radius:10px;background:#edf1f6;color:#526176;font-weight:600}
 #mode-badge[data-transport="pcm"]{background:#e3f4ec;color:#18704f}
 #mode-badge[data-transport="opus"]{background:#fff0db;color:#865714}
+/* Receiver-side gain: boosts quiet sources without touching the sender. */
+.gain-control{display:flex;flex-direction:column;gap:8px;margin:0 0 18px;color:#7e8da1}
+.gain-control[hidden]{display:none}
+.gain-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:0 2px}
+#gain-label{font-size:11px}
+#gain-value{font-size:11px;font-weight:600;color:#526176;font-variant-numeric:tabular-nums}
+#gain{width:100%;height:30px;margin:0;padding:0;accent-color:#087fff;background:transparent;cursor:pointer;touch-action:pan-y}
+#gain:focus-visible{outline:3px solid #5b9ef4;outline-offset:4px}
